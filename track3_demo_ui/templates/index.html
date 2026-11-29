@@ -57,6 +57,12 @@
                     <span class="spec-val">LCMR Margin 0.2 + Auxiliary Heads</span>
                 </div>
             </div>
+
+            <!-- Scientific Provenance Notice -->
+            <div class="provenance-notice">
+                <span class="notice-icon">ℹ️</span>
+                <span><strong>Demo Integrity &amp; Provenance:</strong> The 4 scenarios below are verified synthetic test fixtures designed to demonstrate multimodal sliding-window temporal analysis. True detection performance claims must be established by training on genuine benchmark datasets (FakeAVCeleb) with speaker-disjoint splits.</span>
+            </div>
         </header>
 
         <!-- Main Content Grid -->
@@ -73,6 +79,7 @@
                         <div class="sample-card" data-sample-id="{{ s.id }}">
                             <div class="sample-card-header">
                                 <span class="badge {{ s.badge_class }}">{{ s.category }}</span>
+                                <span class="badge badge-fixture">{{ s.sample_type }}</span>
                                 <span class="sample-name">{{ s.name }}</span>
                             </div>
                             <p class="sample-desc">{{ s.description }}</p>

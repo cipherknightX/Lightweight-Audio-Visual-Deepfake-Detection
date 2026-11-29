@@ -73,35 +73,43 @@ def allowed_file(filename: str) -> bool:
     return "." in filename and filename.rsplit(".", 1)[1].lower() in ALLOWED_EXTENSIONS
 
 
-# Pre-defined sample registry
+# Pre-defined sample registry with clear scientific provenance tagging
 SAMPLE_REGISTRY: List[Dict[str, str]] = [
     {
         "id": "sample_rarv_authentic.mp4",
         "name": "Authentic Media (RARV)",
         "category": "RARV",
         "badge_class": "badge-real",
-        "description": "Real Audio + Real Visual. Genuine interview clip with natural acoustic and facial synchronization.",
+        "sample_type": "Synthetic Demo Fixture",
+        "provenance": "Generated synthetic video fixture for CI & pipeline validation. Not a genuine dataset sample.",
+        "description": "Synthetic Demo Fixture. Simulated authentic baseline with synchronized facial movements and acoustic tone.",
     },
     {
         "id": "sample_rafv_faceswap.mp4",
         "name": "Face Reenactment (RAFV)",
         "category": "RAFV",
         "badge_class": "badge-fake-vis",
-        "description": "Real Audio + Fake Visual. Authentic speech combined with a deepfake face-swap manipulation.",
+        "sample_type": "Synthetic Demo Fixture",
+        "provenance": "Generated synthetic video fixture for CI & pipeline validation. Not a genuine dataset sample.",
+        "description": "Synthetic Demo Fixture. Simulated visual face-swap manipulation with authentic audio stream.",
     },
     {
         "id": "sample_farv_voiceclone.mp4",
         "name": "AI Voice Clone (FARV)",
         "category": "FARV",
         "badge_class": "badge-fake-aud",
-        "description": "Fake Audio + Real Visual. Authentic video paired with synthetically generated cloned speech.",
+        "sample_type": "Synthetic Demo Fixture",
+        "provenance": "Generated synthetic video fixture for CI & pipeline validation. Not a genuine dataset sample.",
+        "description": "Synthetic Demo Fixture. Simulated AI voice cloning manipulation paired with authentic video.",
     },
     {
         "id": "sample_fafv_deepfake.mp4",
         "name": "Multimodal Deepfake (FAFV)",
         "category": "FAFV",
         "badge_class": "badge-fake-both",
-        "description": "Fake Audio + Fake Visual. Full multimodal synthesis with manipulated video and synthetic voice.",
+        "sample_type": "Synthetic Demo Fixture",
+        "provenance": "Generated synthetic video fixture for CI & pipeline validation. Not a genuine dataset sample.",
+        "description": "Synthetic Demo Fixture. Simulated multimodal manipulation tampering both video frames and speech.",
     },
 ]
 

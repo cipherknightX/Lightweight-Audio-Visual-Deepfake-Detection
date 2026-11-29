@@ -115,6 +115,22 @@ class TestDiagnosisMapping:
         assert diag == "FAFV"
         assert diag in DIAGNOSIS_DETAILS
 
+    def test_independent_head_thresholds_diagnosis(self):
+        """Verify independent per-modality thresholds change diagnosis appropriately."""
+        # Score profile: visual=0.45, audio=0.55
+        # Under global 0.5 threshold: visual is real (0.45 < 0.5), audio is fake (0.55 >= 0.5) -> FARV
+        global_diag = DeepfakeDetector._determine_diagnosis(
+            visual_prob=0.45, audio_prob=0.55, threshold_v=0.5, threshold_a=0.5
+        )
+        assert global_diag == "FARV"
+
+        # Under calibrated thresholds (th_v=0.40, th_a=0.60):
+        # visual is fake (0.45 >= 0.40), audio is real (0.55 < 0.60) -> RAFV!
+        calibrated_diag = DeepfakeDetector._determine_diagnosis(
+            visual_prob=0.45, audio_prob=0.55, threshold_v=0.40, threshold_a=0.60
+        )
+        assert calibrated_diag == "RAFV"
+
 
 class TestMockInferencePipeline:
     """Verify mock inference behavior, contracts, and category hints."""
@@ -187,6 +203,32 @@ class TestRealInferencePipeline:
         )
         assert detector.model is not None
         assert not detector.mock_mode
+
+    def test_detector_loads_per_head_thresholds(self, tmp_path):
+        """Verify detector extracts threshold_m, threshold_v, threshold_a from checkpoint."""
+        ckpt_path = tmp_path / "per_head_ckpt.pth"
+        model = FullAVModel(embed_dim=EMBED_DIM)
+        checkpoint = {
+            "model_state_dict": model.state_dict(),
+            "embed_dim": EMBED_DIM,
+            "threshold": 0.42,
+            "threshold_m": 0.42,
+            "threshold_v": 0.58,
+            "threshold_a": 0.39,
+            "val_auc": 0.95,
+            "total_params": 1311299,
+        }
+        torch.save(checkpoint, str(ckpt_path))
+
+        detector = DeepfakeDetector(
+            checkpoint_path=str(ckpt_path),
+            mock_mode=False,
+            device="cpu",
+        )
+        assert detector.threshold_m == 0.42
+        assert detector.threshold_v == 0.58
+        assert detector.threshold_a == 0.39
+        assert detector.threshold == 0.42
 
     def test_real_inference_on_synthetic_video(
         self, dummy_checkpoint_path, synthetic_multisecond_video

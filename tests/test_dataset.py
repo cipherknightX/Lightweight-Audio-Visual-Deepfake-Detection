@@ -262,6 +262,141 @@ class TestSplittingAndLeakage:
             in_test = spk_clips.issubset(set(splits["test"]))
             assert in_train or in_val or in_test, f"Speaker {spk} derivatives were split across subsets!"
 
+    def test_source_and_target_disjointness_connected_components(self):
+        """
+        If clip 1 has source A and target B, neither A nor B may appear in another split.
+        """
+        clips = [
+            {"clip_id": "c1", "source_id": "spk_A", "target_id": "spk_B", "category": "RAFV"},
+            {"clip_id": "c2", "source_id": "spk_A", "target_id": "spk_A", "category": "RARV"},
+            {"clip_id": "c3", "source_id": "spk_B", "target_id": "spk_B", "category": "RARV"},
+            {"clip_id": "c4", "source_id": "spk_C", "target_id": "spk_C", "category": "RARV"},
+            {"clip_id": "c5", "source_id": "spk_D", "target_id": "spk_D", "category": "RARV"},
+            {"clip_id": "c6", "source_id": "spk_E", "target_id": "spk_E", "category": "RARV"},
+        ]
+        splits = generate_speaker_disjoint_splits(clips, seed=42)
+        # c1, c2, c3 must all be in the same split because A and B are linked!
+        for s_name in ["train", "val", "test"]:
+            s_set = set(splits[s_name])
+            linked_count = sum(c in s_set for c in ["c1", "c2", "c3"])
+            assert linked_count in (0, 3), f"Connected identities A and B were split across {s_name}!"
+
+    def test_inspect_connected_components_diagnostics(self):
+        """Verify inspect_connected_components correctly aggregates graph and detects giant component."""
+        from track1_visual.build_visual_cache import inspect_connected_components
+
+        # Graph: A-B, B-C (3 identities, 3 clips), D (1 identity, 1 clip), E (1 identity, 1 clip)
+        clips = [
+            {"clip_id": "c1", "source_id": "spk_A", "target_id": "spk_B", "category": "RAFV"},
+            {"clip_id": "c2", "source_id": "spk_B", "target_id": "spk_C", "category": "FARV"},
+            {"clip_id": "c3", "source_id": "spk_A", "target_id": "spk_A", "category": "RARV"},
+            {"clip_id": "c4", "source_id": "spk_D", "target_id": "spk_D", "category": "RARV"},
+            {"clip_id": "c5", "source_id": "spk_E", "target_id": "spk_E", "category": "FAFV"},
+        ]
+        diag = inspect_connected_components(clips)
+        assert diag["total_clips"] == 5
+        assert diag["total_identities"] == 5
+        assert diag["num_connected_components"] == 3  # {A, B, C}, {D}, {E}
+        assert diag["largest_component_size"] == 3
+        assert diag["largest_component_ratio"] == 0.60
+        assert not diag["giant_component_detected"]  # 60% <= 80% and n_comp >= 3
+
+        # Giant component case (>80% clips in one cluster)
+        giant_clips = [
+            {"clip_id": f"c_{i}", "source_id": f"hub_{i%2}", "target_id": "hub_0", "category": "FAFV"}
+            for i in range(18)
+        ] + [
+            {"clip_id": "solo_1", "source_id": "iso_1", "target_id": "iso_1", "category": "RARV"},
+            {"clip_id": "solo_2", "source_id": "iso_2", "target_id": "iso_2", "category": "RARV"},
+        ]
+        diag_giant = inspect_connected_components(giant_clips)
+        assert diag_giant["total_clips"] == 20
+        assert diag_giant["largest_component_size"] == 18
+        assert diag_giant["largest_component_ratio"] == 0.90
+        assert diag_giant["giant_component_detected"]
+        assert diag_giant["impossible_split_detected"]
+
+    def test_unknown_donor_provenance_and_guarantee_levels(self, tmp_path):
+        """
+        Verify unknown donor handling and disjointness guarantee levels:
+        - TARGET_ONLY_DISJOINT when donors cannot be verified.
+        - VERIFIED_SOURCE_TARGET_DISJOINT when donors are verified.
+        - VERIFIED_SPEAKER_DISJOINT when all clips are authentic.
+        """
+        from track1_visual.build_visual_cache import (
+            UNKNOWN_IDENTITY,
+            discover_clips_from_directory,
+            validate_splits_disjointness,
+        )
+
+        # 1. Directory discovery with manipulated clips having unrecoverable donors
+        d = tmp_path / "dataset_unknown"
+        (d / "RealVideo-RealAudio" / "spk_A").mkdir(parents=True)
+        (d / "RealVideo-RealAudio" / "spk_A" / "001.mp4").write_text("dummy")
+        (d / "FakeVideo-RealAudio" / "spk_B").mkdir(parents=True)
+        (d / "FakeVideo-RealAudio" / "spk_B" / "002.mp4").write_text("dummy")
+
+        clips = discover_clips_from_directory(d)
+        rarv_clip = next(c for c in clips if c["category"] == "RARV")
+        rafv_clip = next(c for c in clips if c["category"] == "RAFV")
+
+        assert rarv_clip["source_id"] == "spk_A"
+        assert rarv_clip["target_id"] == "spk_A"
+        assert rarv_clip["donor_verified"] is True
+
+        assert rafv_clip["source_id"] == UNKNOWN_IDENTITY
+        assert rafv_clip["target_id"] == "spk_B"
+        assert rafv_clip["donor_verified"] is False
+
+        # 2. Test TARGET_ONLY_DISJOINT validation report
+        splits = {"train": [rarv_clip["clip_id"]], "val": [rafv_clip["clip_id"]], "test": []}
+        clip_src = {c["clip_id"]: c["source_id"] for c in clips}
+        clip_tgt = {c["clip_id"]: c["target_id"] for c in clips}
+        clip_cat = {c["clip_id"]: c["category"] for c in clips}
+
+        rep = validate_splits_disjointness(splits, clip_src, clip_tgt, clip_cat)
+        assert rep["is_valid"] is True
+        assert rep["disjointness_type"] == "TARGET_ONLY_DISJOINT"
+        assert rep["source_disjoint_verified"] is False
+        assert "Zero source-target leakage CANNOT be claimed" in rep["message"]
+
+        # 3. Test VERIFIED_SOURCE_TARGET_DISJOINT when donors are known
+        verified_splits = {
+            "train": ["c1"],
+            "val": ["c2"],
+            "test": ["c3"],
+        }
+        v_src = {"c1": "spk_A", "c2": "spk_C", "c3": "spk_E"}
+        v_tgt = {"c1": "spk_B", "c2": "spk_D", "c3": "spk_F"}
+        v_cat = {"c1": "RAFV", "c2": "FARV", "c3": "FAFV"}
+        v_rep = validate_splits_disjointness(verified_splits, v_src, v_tgt, v_cat)
+        assert v_rep["disjointness_type"] == "VERIFIED_SOURCE_TARGET_DISJOINT"
+        assert v_rep["source_disjoint_verified"] is True
+
+        # 4. Test VERIFIED_SPEAKER_DISJOINT when all clips are authentic
+        auth_splits = {"train": ["c1"], "val": ["c2"], "test": []}
+        a_src = {"c1": "spk_A", "c2": "spk_B"}
+        a_tgt = {"c1": "spk_A", "c2": "spk_B"}
+        a_cat = {"c1": "RARV", "c2": "RARV"}
+        a_rep = validate_splits_disjointness(auth_splits, a_src, a_tgt, a_cat)
+        assert a_rep["disjointness_type"] == "VERIFIED_SPEAKER_DISJOINT"
+
+    def test_deep_nested_directory_discovery(self, tmp_path):
+        """
+        Verify discover_clips_from_directory finds clips in deep hierarchy:
+        Category/Ethnicity/Gender/Speaker/video.mp4
+        """
+        from track1_visual.build_visual_cache import discover_clips_from_directory
+        deep_dir = tmp_path / "fakeav_deep"
+        vid_dir = deep_dir / "RealVideo-RealAudio" / "Caucasian" / "men" / "id00076"
+        vid_dir.mkdir(parents=True)
+        (vid_dir / "00109.mp4").write_text("dummy")
+
+        clips = discover_clips_from_directory(deep_dir)
+        assert len(clips) == 1
+        assert clips[0]["speaker_id"] == "id00076"
+        assert clips[0]["category"] == "RARV"
+
 
 # ===========================================================================
 # 5. DataLoader & Batching Integration

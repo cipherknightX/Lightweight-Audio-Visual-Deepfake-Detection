@@ -81,8 +81,12 @@ class TestMetricsAndEER:
         y_prob = np.array([0.1, 0.3, 0.7, 0.9])
         metrics = compute_metrics(y_true, y_prob, threshold=0.5)
 
-        required_keys = {"accuracy", "precision", "recall", "f1", "roc_auc", "eer", "optimal_threshold"}
+        required_keys = {"accuracy", "precision", "recall", "f1", "roc_auc", "eer", "optimal_threshold", "tp", "tn", "fp", "fn"}
         assert set(metrics.keys()) == required_keys
+        assert metrics["tp"] == 2
+        assert metrics["tn"] == 2
+        assert metrics["fp"] == 0
+        assert metrics["fn"] == 0
 
         assert metrics["accuracy"] == 1.0
         assert metrics["precision"] == 1.0

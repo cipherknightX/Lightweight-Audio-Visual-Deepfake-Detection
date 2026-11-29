@@ -175,6 +175,27 @@ body {
     background: var(--border-color);
 }
 
+.provenance-notice {
+    margin-top: 14px;
+    background: rgba(56, 189, 248, 0.05);
+    border: 1px solid rgba(56, 189, 248, 0.2);
+    border-radius: 6px;
+    padding: 8px 14px;
+    font-size: 0.78rem;
+    color: var(--text-secondary);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    line-height: 1.4;
+}
+
+.badge-fixture {
+    background: rgba(255, 255, 255, 0.05);
+    color: var(--text-muted);
+    border: 1px solid var(--border-color);
+    font-size: 0.62rem;
+}
+
 /* ==============================================================================
    Main Grid Layout
    ============================================================================== */

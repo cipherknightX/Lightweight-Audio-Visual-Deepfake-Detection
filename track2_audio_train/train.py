@@ -137,6 +137,11 @@ def compute_metrics(
     # EER calculation
     eer, optimal_th = compute_eer(y_true, y_prob)
 
+    tp = int(np.sum((y_true == 1) & (y_pred == 1)))
+    tn = int(np.sum((y_true == 0) & (y_pred == 0)))
+    fp = int(np.sum((y_true == 0) & (y_pred == 1)))
+    fn = int(np.sum((y_true == 1) & (y_pred == 0)))
+
     return {
         "accuracy": round(acc, 4),
         "precision": round(prec, 4),
@@ -145,6 +150,10 @@ def compute_metrics(
         "roc_auc": round(auc, 4),
         "eer": round(eer, 4),
         "optimal_threshold": round(optimal_th, 4),
+        "tp": tp,
+        "tn": tn,
+        "fp": fp,
+        "fn": fn,
     }
 
 
@@ -224,6 +233,8 @@ def evaluate(
     steps = 0
 
     all_y_m = []
+    all_y_v = []
+    all_y_a = []
     all_prob_m = []
     all_prob_v = []
     all_prob_a = []
@@ -259,14 +270,43 @@ def evaluate(
             prob_a = torch.sigmoid(outputs["logit_a"]).squeeze(-1).cpu().numpy()
 
             all_y_m.extend(y_m.cpu().numpy().tolist())
+            all_y_v.extend(y_v.cpu().numpy().tolist())
+            all_y_a.extend(y_a.cpu().numpy().tolist())
+
             all_prob_m.extend(prob_m.tolist() if prob_m.ndim > 0 else [float(prob_m)])
             all_prob_v.extend(prob_v.tolist() if prob_v.ndim > 0 else [float(prob_v)])
             all_prob_a.extend(prob_a.tolist() if prob_a.ndim > 0 else [float(prob_a)])
 
-    y_true = np.array(all_y_m)
-    y_prob = np.array(all_prob_m)
+    y_true_m = np.array(all_y_m)
+    y_prob_m = np.array(all_prob_m)
 
-    metrics = compute_metrics(y_true, y_prob, threshold=threshold)
+    # 1. Multimodal head calibration
+    metrics = compute_metrics(y_true_m, y_prob_m, threshold=threshold)
+    metrics["optimal_threshold_m"] = metrics["optimal_threshold"]
+
+    # 2. Independent visual head calibration (filter unannotated labels < 0)
+    y_true_v = np.array(all_y_v)
+    y_prob_v = np.array(all_prob_v)
+    valid_v = y_true_v >= 0
+    if valid_v.sum() > 0 and len(np.unique(y_true_v[valid_v])) > 1:
+        eer_v, th_v = compute_eer(y_true_v[valid_v], y_prob_v[valid_v])
+        metrics["optimal_threshold_v"] = round(th_v, 4)
+        metrics["eer_v"] = round(eer_v, 4)
+    else:
+        metrics["optimal_threshold_v"] = 0.5
+        metrics["eer_v"] = None
+
+    # 3. Independent audio head calibration (filter unannotated labels < 0)
+    y_true_a = np.array(all_y_a)
+    y_prob_a = np.array(all_prob_a)
+    valid_a = y_true_a >= 0
+    if valid_a.sum() > 0 and len(np.unique(y_true_a[valid_a])) > 1:
+        eer_a, th_a = compute_eer(y_true_a[valid_a], y_prob_a[valid_a])
+        metrics["optimal_threshold_a"] = round(th_a, 4)
+        metrics["eer_a"] = round(eer_a, 4)
+    else:
+        metrics["optimal_threshold_a"] = 0.5
+        metrics["eer_a"] = None
 
     loss_stats = {
         "loss_total": round(total_loss / max(1, steps), 4),
@@ -393,7 +433,10 @@ def train_model(
             checkpoint_payload = {
                 "model_state_dict": model.state_dict(),
                 "embed_dim": EMBED_DIM,
-                "threshold": val_metrics["optimal_threshold"],
+                "threshold": float(val_metrics["optimal_threshold"]),
+                "threshold_m": float(val_metrics.get("optimal_threshold_m", val_metrics["optimal_threshold"])),
+                "threshold_v": float(val_metrics.get("optimal_threshold_v", 0.5)),
+                "threshold_a": float(val_metrics.get("optimal_threshold_a", 0.5)),
                 "val_auc": float(best_val_auc),
                 "total_params": total_params,
                 "epoch": epoch,

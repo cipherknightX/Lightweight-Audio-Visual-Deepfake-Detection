@@ -342,9 +342,14 @@ class DeepfakeDetector:
         device: Optional[str] = None,
         mock_mode: bool = False,
         threshold: float = 0.5,
+        threshold_v: float = 0.5,
+        threshold_a: float = 0.5,
         fallback_to_mock: bool = True,
     ) -> None:
         self.threshold = threshold
+        self.threshold_m = threshold
+        self.threshold_v = threshold_v
+        self.threshold_a = threshold_a
         self.mock_mode = mock_mode
         self.checkpoint_path = checkpoint_path
         self.fallback_to_mock = fallback_to_mock
@@ -367,14 +372,33 @@ class DeepfakeDetector:
             try:
                 logger.info("Loading model checkpoint from %s", ckpt_file)
                 checkpoint = torch.load(str(ckpt_file), map_location=self.device, weights_only=False)
+                if not isinstance(checkpoint, dict):
+                    raise ValueError("Checkpoint must be a dictionary object")
+
+                state_dict = checkpoint.get("model_state_dict")
+                if state_dict is None:
+                    # Backward compatibility if raw state_dict was saved
+                    state_dict = checkpoint
+
+                saved_embed_dim = checkpoint.get("embed_dim", EMBED_DIM)
+                if saved_embed_dim != EMBED_DIM:
+                    raise ValueError(f"Incompatible embedding dimension: {saved_embed_dim} != {EMBED_DIM}")
+
                 self.model = FullAVModel(embed_dim=EMBED_DIM)
-                state_dict = checkpoint.get("model_state_dict", checkpoint)
                 self.model.load_state_dict(state_dict)
                 self.model.to(self.device)
                 self.model.eval()
-                if "threshold" in checkpoint:
-                    self.threshold = float(checkpoint["threshold"])
-                logger.info("Model checkpoint successfully loaded.")
+
+                # Load independent validation-derived thresholds per classifier head
+                self.threshold_m = float(checkpoint.get("threshold_m", checkpoint.get("threshold", 0.5)))
+                self.threshold_v = float(checkpoint.get("threshold_v", 0.5))
+                self.threshold_a = float(checkpoint.get("threshold_a", 0.5))
+                self.threshold = self.threshold_m
+
+                logger.info(
+                    "Model checkpoint loaded with per-head calibrated thresholds: multimodal=%.4f, visual=%.4f, audio=%.4f",
+                    self.threshold_m, self.threshold_v, self.threshold_a,
+                )
                 return
             except Exception as exc:
                 logger.warning("Failed to load checkpoint (%s): %s", ckpt_file, exc)
@@ -492,8 +516,12 @@ class DeepfakeDetector:
 
         overall_prediction = "FAKE" if final_prob >= self.threshold else "REAL"
 
-        # Modality diagnosis
-        diagnosis = self._determine_diagnosis(visual_prob, audio_prob)
+        # Modality diagnosis using independent calibrated thresholds
+        diagnosis = self._determine_diagnosis(
+            visual_prob, audio_prob,
+            threshold_v=self.threshold_v,
+            threshold_a=self.threshold_a,
+        )
         diagnosis_meta = DIAGNOSIS_DETAILS[diagnosis]
 
         elapsed_sec = max(t_infer_end - start_time, 1e-4)
@@ -519,6 +547,9 @@ class DeepfakeDetector:
                 "duration_sec": round(duration_sec, 2),
                 "total_frames": total_frames,
                 "threshold": self.threshold,
+                "threshold_m": self.threshold_m,
+                "threshold_v": self.threshold_v,
+                "threshold_a": self.threshold_a,
                 "is_mock": False,
                 "feature_extraction_ms": round((t_feat_end - t_feat_start) * 1000, 2),
                 "model_forward_ms": round((t_infer_end - t_feat_end) * 1000, 2),
@@ -597,7 +628,12 @@ class DeepfakeDetector:
         audio_prob = float(np.mean(seg_pa))
 
         overall_prediction = "FAKE" if final_prob >= self.threshold else "REAL"
-        diagnosis = self._determine_diagnosis(visual_prob, audio_prob)
+        diagnosis = self._determine_diagnosis(
+            visual_prob,
+            audio_prob,
+            threshold_v=self.threshold_v,
+            threshold_a=self.threshold_a,
+        )
         diagnosis_meta = DIAGNOSIS_DETAILS[diagnosis]
 
         elapsed_sec = max(time.time() - start_time, 0.05)
@@ -623,18 +659,28 @@ class DeepfakeDetector:
                 "duration_sec": round(duration_sec, 2),
                 "total_frames": total_frames,
                 "threshold": self.threshold,
+                "threshold_m": self.threshold_m,
+                "threshold_v": self.threshold_v,
+                "threshold_a": self.threshold_a,
                 "is_mock": True,
             },
         }
 
     @staticmethod
-    def _determine_diagnosis(visual_prob: float, audio_prob: float) -> str:
-        """Determine modality diagnosis category from visual and audio scores."""
-        if audio_prob >= 0.5 and visual_prob >= 0.5:
+    def _determine_diagnosis(
+        visual_prob: float,
+        audio_prob: float,
+        threshold_v: float = 0.5,
+        threshold_a: float = 0.5,
+    ) -> str:
+        """Determine modality diagnosis category from visual and audio scores using independent operating thresholds."""
+        vis_fake = visual_prob >= threshold_v
+        aud_fake = audio_prob >= threshold_a
+        if aud_fake and vis_fake:
             return "FAFV"
-        elif audio_prob >= 0.5 and visual_prob < 0.5:
+        elif aud_fake and not vis_fake:
             return "FARV"
-        elif audio_prob < 0.5 and visual_prob >= 0.5:
+        elif not aud_fake and vis_fake:
             return "RAFV"
         else:
             return "RARV"
