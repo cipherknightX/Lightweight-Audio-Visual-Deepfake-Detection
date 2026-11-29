@@ -1,47 +1,38 @@
 """
 build_visual_cache.py
-Batch extract visual and audio features from a dataset directory and save as
-cached .npy files. Also supports creating speaker-disjoint train/val/test splits.
+─────────────────────
+Batch extract visual and audio features from dataset directory and save as
+cached .npy files. Generates source/speaker-disjoint train/val/test splits.
 
-This script processes videos from the FakeAVCeleb dataset (or any directory
-organized with the expected structure) and stores per-clip cached features.
-
-Usage:
-    python track1_visual/build_visual_cache.py \
-        --input-dir /path/to/dataset \
-        --output-dir cached_features \
-        --generate-splits
-
-Expected input structure (FakeAVCeleb):
-    dataset_root/
-    ├── RealVideo-RealAudio/     (RARV)
-    │   └── <speaker_id>/
-    │       └── <clip>.mp4
-    ├── RealVideo-FakeAudio/     (FARV)
-    │   └── ...
-    ├── FakeVideo-RealAudio/     (RAFV)
-    │   └── ...
-    └── FakeVideo-FakeAudio/     (FAFV)
-        └── ...
+Features:
+- Compatible with FakeAVCeleb directory structure and meta_data.csv manifests.
+- Extracts synchronized visual (srm, lips) and audio (mfcc) for each 1.0-sec window.
+- Incremental caching: Skips existing valid clips unless --overwrite is set.
+- Source/Speaker-disjoint splitting (80/10/10) preventing identity & source leakage.
+- Validates split disjointness before saving splits.json.
 
 Output per clip:
     cached_features/<clip_id>/
     ├── srm.npy     (25, 3, 112, 112) float32
     ├── lips.npy    (25, 3) float32
     ├── mfcc.npy    (13, 50) float32
-    └── meta.json   {clip_id, speaker_id, category, y_m, y_v, y_a}
+    └── meta.json   {clip_id, speaker_id, source_id, category, y_m, y_v, y_a}
 """
 
-import sys
+from __future__ import annotations
+
+import argparse
+import csv
 import json
 import logging
-import argparse
-from pathlib import Path
+import sys
 from collections import defaultdict
+from pathlib import Path
+from typing import Dict, List, Optional, Set, Tuple
 
 import numpy as np
 
-# Repo root
+# Ensure repo root is on sys.path
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
@@ -55,8 +46,8 @@ from contracts import (
 
 logger = logging.getLogger(__name__)
 
-# Mapping from FakeAVCeleb folder names to our category codes
-FOLDER_TO_CATEGORY = {
+# FakeAVCeleb directory category mapping
+FOLDER_TO_CATEGORY: Dict[str, str] = {
     "RealVideo-RealAudio": "RARV",
     "RealAudio-RealVideo": "RARV",
     "FakeVideo-RealAudio": "RAFV",
@@ -68,22 +59,59 @@ FOLDER_TO_CATEGORY = {
 }
 
 
-def discover_clips(input_dir: Path) -> list:
+def discover_clips_from_csv(csv_path: Path, dataset_root: Path) -> List[Dict[str, str]]:
     """
-    Discover video clips and their categories from the dataset directory.
-
-    Returns a list of dicts with keys: video_path, speaker_id, clip_id, category.
+    Discover clips using a FakeAVCeleb metadata CSV file.
+    Extracts clip path, source speaker ID, and manipulation category.
     """
     clips = []
+    with open(csv_path, mode="r", encoding="utf-8", errors="replace") as f:
+        reader = csv.DictReader(f)
+        for row in reader:
+            # FakeAVCeleb CSV typically has 'source', 'target', 'category', 'path'/filename
+            cat_raw = row.get("category", "").strip()
+            cat = FOLDER_TO_CATEGORY.get(cat_raw, cat_raw.upper())
+            if cat not in CATEGORY_TO_LABELS:
+                continue
 
+            source_id = row.get("source", "").strip() or row.get("speaker_id", "").strip() or "unknown"
+            video_rel_path = row.get("path", "") or row.get("filename", "")
+            video_full_path = dataset_root / video_rel_path
+
+            if not video_full_path.exists():
+                # Try finding under category folder
+                video_full_path = dataset_root / cat_raw / source_id / Path(video_rel_path).name
+
+            clip_id = f"{source_id}_{Path(video_rel_path).stem}"
+            clips.append({
+                "video_path": str(video_full_path),
+                "speaker_id": source_id,
+                "source_id": source_id,
+                "clip_id": clip_id,
+                "category": cat,
+            })
+
+    logger.info("Discovered %d clips from metadata CSV %s", len(clips), csv_path.name)
+    return clips
+
+
+def discover_clips_from_directory(input_dir: Path) -> List[Dict[str, str]]:
+    """
+    Discover video clips and categories by traversing standard FakeAVCeleb directory hierarchy:
+        input_dir/<Category>/<Speaker_ID>/<video>.mp4
+    """
+    clips = []
     for category_dir in sorted(input_dir.iterdir()):
         if not category_dir.is_dir():
             continue
 
         category = FOLDER_TO_CATEGORY.get(category_dir.name)
         if category is None:
-            logger.warning("Unknown category directory: %s", category_dir.name)
-            continue
+            # Check if name is already category acronym
+            if category_dir.name.upper() in CATEGORY_TO_LABELS:
+                category = category_dir.name.upper()
+            else:
+                continue
 
         for speaker_dir in sorted(category_dir.iterdir()):
             if not speaker_dir.is_dir():
@@ -95,85 +123,187 @@ def discover_clips(input_dir: Path) -> list:
                 clips.append({
                     "video_path": str(video_file),
                     "speaker_id": speaker_id,
+                    "source_id": speaker_id,
                     "clip_id": clip_id,
                     "category": category,
                 })
 
-    logger.info("Discovered %d clips across %d categories",
-                len(clips), len(set(c["category"] for c in clips)))
+    logger.info("Discovered %d clips across directory structure at %s", len(clips), input_dir.name)
     return clips
 
 
+def discover_dataset(input_dir: Path) -> List[Dict[str, str]]:
+    """
+    Automatically detects whether a metadata CSV exists in input_dir,
+    falling back to directory traversal.
+    """
+    csv_candidates = list(input_dir.glob("*.csv"))
+    if csv_candidates:
+        logger.info("Found metadata CSV: %s", csv_candidates[0].name)
+        clips = discover_clips_from_csv(csv_candidates[0], input_dir)
+        if clips:
+            return clips
+
+    return discover_clips_from_directory(input_dir)
+
+
+def validate_splits_disjointness(
+    splits: Dict[str, List[str]],
+    clip_to_source: Optional[Dict[str, str]] = None,
+) -> bool:
+    """
+    Validates that:
+    1. No clip ID appears in multiple splits.
+    2. No source/speaker ID appears in multiple splits (if clip_to_source provided).
+
+    Raises AssertionError if leakage is detected.
+    """
+    train_clips = set(splits.get("train", []))
+    val_clips = set(splits.get("val", []))
+    test_clips = set(splits.get("test", []))
+
+    # 1. Clip-level disjointness
+    assert len(train_clips & val_clips) == 0, f"Clip overlap between train and val: {train_clips & val_clips}"
+    assert len(train_clips & test_clips) == 0, f"Clip overlap between train and test: {train_clips & test_clips}"
+    assert len(val_clips & test_clips) == 0, f"Clip overlap between val and test: {val_clips & test_clips}"
+
+    # 2. Source/Speaker-level disjointness
+    if clip_to_source:
+        train_sources = {clip_to_source[c] for c in train_clips if c in clip_to_source}
+        val_sources = {clip_to_source[c] for c in val_clips if c in clip_to_source}
+        test_sources = {clip_to_source[c] for c in test_clips if c in clip_to_source}
+
+        assert len(train_sources & val_sources) == 0, (
+            f"Speaker/Source leakage between train and val! Leaked IDs: {train_sources & val_sources}"
+        )
+        assert len(train_sources & test_sources) == 0, (
+            f"Speaker/Source leakage between train and test! Leaked IDs: {train_sources & test_sources}"
+        )
+        assert len(val_sources & test_sources) == 0, (
+            f"Speaker/Source leakage between val and test! Leaked IDs: {val_sources & test_sources}"
+        )
+
+    logger.info("Splits validation PASSED: Zero clip and zero source-identity leakage.")
+    return True
+
+
 def generate_speaker_disjoint_splits(
-    clips: list,
+    clips: List[Dict[str, str]],
     train_ratio: float = 0.8,
     val_ratio: float = 0.1,
     test_ratio: float = 0.1,
     seed: int = 42,
-) -> dict:
+) -> Dict[str, List[str]]:
     """
-    Create speaker-disjoint train/val/test splits.
-
-    No speaker appears in more than one split. The splits are balanced
-    by assigning speakers (not clips) to splits.
-
-    Returns:
-        dict with keys "train", "val", "test", each a list of clip_ids.
+    Groups all clips by original source/speaker identity and assigns entire groups
+    to train, val, or test splits. All manipulated derivatives of the same source
+    remain strictly within the same split.
     """
-    assert abs(train_ratio + val_ratio + test_ratio - 1.0) < 1e-6
+    assert abs(train_ratio + val_ratio + test_ratio - 1.0) < 1e-6, "Split ratios must sum to 1.0"
 
-    # Group speakers
-    speaker_clips = defaultdict(list)
+    # Group by source_id
+    source_to_clips: Dict[str, List[str]] = defaultdict(list)
+    clip_to_source: Dict[str, str] = {}
     for clip in clips:
-        speaker_clips[clip["speaker_id"]].append(clip["clip_id"])
+        src = clip.get("source_id", clip.get("speaker_id", "unknown"))
+        c_id = clip["clip_id"]
+        source_to_clips[src].append(c_id)
+        clip_to_source[c_id] = src
 
-    speakers = sorted(speaker_clips.keys())
+    sources = sorted(source_to_clips.keys())
     rng = np.random.RandomState(seed)
-    rng.shuffle(speakers)
+    rng.shuffle(sources)
 
-    n_speakers = len(speakers)
-    n_train = max(1, int(n_speakers * train_ratio))
-    n_val = max(1, int(n_speakers * val_ratio))
+    n_sources = len(sources)
+    if n_sources >= 3:
+        n_train = max(1, int(round(n_sources * train_ratio)))
+        n_val = max(1, int(round(n_sources * val_ratio)))
+        # Ensure train, val, and test each receive at least 1 speaker
+        if n_train + n_val >= n_sources:
+            n_train = max(1, n_sources - 2)
+            n_val = 1
+    elif n_sources == 2:
+        n_train = 1
+        n_val = 1
+    else:
+        n_train = 1
+        n_val = 0
 
-    train_speakers = speakers[:n_train]
-    val_speakers = speakers[n_train:n_train + n_val]
-    test_speakers = speakers[n_train + n_val:]
+    train_sources = sources[:n_train]
+    val_sources = sources[n_train:n_train + n_val]
+    test_sources = sources[n_train + n_val:]
 
-    splits = {
+    splits: Dict[str, List[str]] = {
         "train": [],
         "val": [],
         "test": [],
     }
 
-    for sp in train_speakers:
-        splits["train"].extend(speaker_clips[sp])
-    for sp in val_speakers:
-        splits["val"].extend(speaker_clips[sp])
-    for sp in test_speakers:
-        splits["test"].extend(speaker_clips[sp])
+    for s in train_sources:
+        splits["train"].extend(source_to_clips[s])
+    for s in val_sources:
+        splits["val"].extend(source_to_clips[s])
+    for s in test_sources:
+        splits["test"].extend(source_to_clips[s])
+
+    # Validate disjointness
+    validate_splits_disjointness(splits, clip_to_source)
 
     logger.info(
-        "Split: %d train (%d speakers), %d val (%d speakers), %d test (%d speakers)",
-        len(splits["train"]), len(train_speakers),
-        len(splits["val"]), len(val_speakers),
-        len(splits["test"]), len(test_speakers),
+        "Speaker-Disjoint Splits Generated (seed=%d):\n"
+        "  Train: %d clips (%d source identities)\n"
+        "  Val:   %d clips (%d source identities)\n"
+        "  Test:  %d clips (%d source identities)",
+        seed,
+        len(splits["train"]), len(train_sources),
+        len(splits["val"]), len(val_sources),
+        len(splits["test"]), len(test_sources),
     )
-
     return splits
 
 
-def process_single_clip(video_path: str, output_dir: Path, clip_id: str,
-                        speaker_id: str, category: str) -> bool:
-    """
-    Extract features from a single clip and save to output_dir.
+def is_clip_cached(clip_dir: Path) -> bool:
+    """Check if valid cached features already exist for this clip."""
+    srm_p = clip_dir / "srm.npy"
+    lips_p = clip_dir / "lips.npy"
+    mfcc_p = clip_dir / "mfcc.npy"
+    meta_p = clip_dir / "meta.json"
 
-    Returns True on success, False on failure.
+    if not (srm_p.exists() and lips_p.exists() and mfcc_p.exists() and meta_p.exists()):
+        return False
+
+    # Quick size/integrity check
+    try:
+        if srm_p.stat().st_size == 0 or lips_p.stat().st_size == 0 or mfcc_p.stat().st_size == 0:
+            return False
+        with open(meta_p, "r", encoding="utf-8") as f:
+            json.load(f)
+        return True
+    except Exception:
+        return False
+
+
+def process_single_clip(
+    video_path: str,
+    output_dir: Path,
+    clip_id: str,
+    speaker_id: str,
+    category: str,
+    source_id: Optional[str] = None,
+    overwrite: bool = False,
+) -> bool:
     """
-    # Lazy imports to avoid loading heavy libraries at module level
+    Extracts and stores features for a single clip.
+    Supports incremental caching: skips if already validly cached.
+    """
     from track1_visual.video_extractor import extract_visual_features
     from track2_audio_train.audio_extractor import extract_audio_features
 
     clip_dir = output_dir / clip_id
+    if not overwrite and is_clip_cached(clip_dir):
+        logger.debug("Clip %s already cached, skipping.", clip_id)
+        return True
+
     clip_dir.mkdir(parents=True, exist_ok=True)
 
     try:
@@ -191,33 +321,31 @@ def process_single_clip(video_path: str, output_dir: Path, clip_id: str,
         meta = {
             "clip_id": clip_id,
             "speaker_id": speaker_id,
+            "source_id": source_id or speaker_id,
             "category": category,
             "y_m": labels["y_m"],
             "y_v": labels["y_v"],
             "y_a": labels["y_a"],
         }
-        with open(str(clip_dir / "meta.json"), "w") as f:
+        with open(str(clip_dir / "meta.json"), "w", encoding="utf-8") as f:
             json.dump(meta, f, indent=2)
 
-        logger.info("Processed: %s (%s)", clip_id, category)
+        logger.info("Successfully cached clip: %s (%s)", clip_id, category)
         return True
 
     except Exception as e:
-        logger.error("Failed to process %s: %s", clip_id, e)
+        logger.error("Failed to process clip %s from %s: %s", clip_id, video_path, e)
         return False
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Build visual/audio feature cache")
-    parser.add_argument("--input-dir", type=str, required=True,
-                        help="Root directory of the dataset")
-    parser.add_argument("--output-dir", type=str, default="cached_features",
-                        help="Output directory for cached features")
-    parser.add_argument("--generate-splits", action="store_true",
-                        help="Generate speaker-disjoint splits.json")
-    parser.add_argument("--max-clips", type=int, default=None,
-                        help="Max clips to process (for testing)")
-    parser.add_argument("--seed", type=int, default=42)
+    parser = argparse.ArgumentParser(description="Build Audio-Visual feature cache")
+    parser.add_argument("--input-dir", type=str, required=True, help="Path to raw dataset")
+    parser.add_argument("--output-dir", type=str, default="cached_features", help="Path to output cache")
+    parser.add_argument("--generate-splits", action="store_true", help="Generate speaker-disjoint splits.json")
+    parser.add_argument("--overwrite", action="store_true", help="Overwrite existing cache")
+    parser.add_argument("--max-clips", type=int, default=None, help="Limit number of clips to process")
+    parser.add_argument("--seed", type=int, default=42, help="Seed for splitting")
     args = parser.parse_args()
 
     input_dir = Path(args.input_dir)
@@ -228,74 +356,63 @@ def main():
         logger.error("Input directory does not exist: %s", input_dir)
         return
 
-    # Discover clips
-    clips = discover_clips(input_dir)
+    clips = discover_dataset(input_dir)
     if not clips:
-        logger.error("No clips found in %s", input_dir)
+        logger.error("No clips discovered in %s", input_dir)
         return
 
     if args.max_clips:
         clips = clips[:args.max_clips]
-        logger.info("Limiting to %d clips", len(clips))
 
-    # Process clips
-    success, fail = 0, 0
+    success = 0
     for clip in clips:
         ok = process_single_clip(
-            clip["video_path"], output_dir,
-            clip["clip_id"], clip["speaker_id"], clip["category"]
+            video_path=clip["video_path"],
+            output_dir=output_dir,
+            clip_id=clip["clip_id"],
+            speaker_id=clip["speaker_id"],
+            category=clip["category"],
+            source_id=clip.get("source_id"),
+            overwrite=args.overwrite,
         )
         if ok:
             success += 1
-        else:
-            fail += 1
 
-    logger.info("Done: %d succeeded, %d failed out of %d total", success, fail, len(clips))
+    logger.info("Caching complete: %d/%d successfully processed.", success, len(clips))
 
-    # Generate splits
     if args.generate_splits:
-        processed_clips = [c for c in clips if (output_dir / c["clip_id"] / "meta.json").exists()]
-        if processed_clips:
-            splits = generate_speaker_disjoint_splits(processed_clips, seed=args.seed)
-            splits_path = Path(_REPO_ROOT) / "splits.json"
-            with open(str(splits_path), "w") as f:
+        processed = [c for c in clips if is_clip_cached(output_dir / c["clip_id"])]
+        if processed:
+            splits = generate_speaker_disjoint_splits(processed, seed=args.seed)
+            splits_file = Path(_REPO_ROOT) / "splits.json"
+            with open(splits_file, "w", encoding="utf-8") as f:
                 json.dump(splits, f, indent=2)
-            logger.info("Splits saved to %s", splits_path)
-        else:
-            logger.warning("No successfully processed clips — splits not generated")
+            logger.info("Saved splits to %s", splits_file)
 
 
 if __name__ == "__main__":
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(levelname)s | %(name)s | %(message)s",
-    )
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s | %(name)s | %(message)s")
 
-    # Quick self-test: verify the split logic with synthetic data
-    print("Self-test: speaker-disjoint split logic...")
-    fake_clips = []
-    for i in range(50):
-        speaker = f"spk_{i // 5:03d}"
-        fake_clips.append({
-            "video_path": f"/fake/{speaker}/clip_{i}.mp4",
-            "speaker_id": speaker,
-            "clip_id": f"{speaker}_clip_{i}",
-            "category": ["RARV", "RAFV", "FARV", "FAFV"][i % 4],
+    print("Running build_visual_cache self-tests...")
+    # Test speaker disjointness logic
+    test_clips = []
+    for i in range(60):
+        src = f"speaker_{i // 6:02d}"
+        cat = ["RARV", "RAFV", "FARV", "FAFV"][i % 4]
+        test_clips.append({
+            "video_path": f"/fake/{src}/{i}.mp4",
+            "speaker_id": src,
+            "source_id": src,
+            "clip_id": f"{src}_{cat}_{i}",
+            "category": cat,
         })
 
-    splits = generate_speaker_disjoint_splits(fake_clips)
+    splits = generate_speaker_disjoint_splits(test_clips, seed=42)
+    assert len(splits["train"]) > 0
+    assert len(splits["val"]) > 0
+    assert len(splits["test"]) > 0
 
-    # Verify no speaker overlap
-    train_speakers = set(c.split("_clip_")[0] for c in splits["train"])
-    val_speakers = set(c.split("_clip_")[0] for c in splits["val"])
-    test_speakers = set(c.split("_clip_")[0] for c in splits["test"])
+    clip_src_map = {c["clip_id"]: c["source_id"] for c in test_clips}
+    assert validate_splits_disjointness(splits, clip_src_map)
 
-    assert len(train_speakers & val_speakers) == 0, "Speaker overlap between train and val!"
-    assert len(train_speakers & test_speakers) == 0, "Speaker overlap between train and test!"
-    assert len(val_speakers & test_speakers) == 0, "Speaker overlap between val and test!"
-
-    total = len(splits["train"]) + len(splits["val"]) + len(splits["test"])
-    assert total == 50, f"Expected 50 total clips, got {total}"
-
-    print(f"PASS  train={len(splits['train'])} val={len(splits['val'])} test={len(splits['test'])}")
-    print("      Speaker disjoint: verified (zero overlap)")
+    print("build_visual_cache self-tests PASSED.")

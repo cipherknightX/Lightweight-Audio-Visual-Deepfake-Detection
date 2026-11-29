@@ -1,7 +1,7 @@
 # PROJECT STATUS — Audio-Visual Deepfake Detection
 
 **Last Updated:** 2026-11-29  
-**Current Phase:** Phase 2 Complete → Ready for Phase 3 (Dataset Pipeline & Splitting)
+**Current Phase:** Phase 3 Complete → Ready for Phase 4 (Colab Training & Evaluation)
 
 ---
 
@@ -25,7 +25,7 @@
 |------|--------|-------|
 | `track1_visual/video_extractor.py` | ✅ Done | 25 frames, 112x112 face crop, 3 fixed SRM kernels, MediaPipe FaceMesh lip geometry |
 | `track2_audio_train/audio_extractor.py` | ✅ Done | 16kHz mono, leading silence trimming, 13x50 MFCCs with mean-var normalization |
-| `track1_visual/build_visual_cache.py` | ✅ Done | Batch cache builder with speaker-disjoint dataset splitting |
+| `track1_visual/build_visual_cache.py` | ✅ Done | Incremental caching, CSV metadata manifest support, speaker-disjoint splitting |
 | Unit test suite `tests/test_extractors.py` | ✅ Done | 16 tests covering shapes, dtypes, silent audio, short video/audio, and contracts |
 
 ## Phase 2 — Model Architecture
@@ -38,6 +38,17 @@
 | `track2_audio_train/audio_fusion.py` (`FullAVModel`) | ✅ Done | **1,311,299** | < 4,000,000 | Combines all streams; strictly < 4.0M limit; returns raw logits |
 | `track2_audio_train/losses.py` (`CompositeAVLoss`) | ✅ Done | — | — | Weighted composite loss: L_CE + 0.25*L_LCMR (m=0.2) + 0.25*L_LWMR |
 | Model unit test suite `tests/test_models.py` | ✅ Done | — | — | 23 tests verifying budgets, B=1/2/4, gradient flow, L2 norms, 4 categories |
+
+## Phase 3 — Dataset Pipeline & Data Integration
+
+| Task | Status | Notes |
+|------|--------|-------|
+| `track2_audio_train/dataset.py` (`AVDeepfakeDataset`) | ✅ Done | PyTorch Dataset loading cached features; strict shape/dtype validation; raises explicit errors on corrupt/missing data |
+| `DataLoader` Integration (`get_dataloader`) | ✅ Done | Batching, collating, `drop_last=True` for BatchNorm stability |
+| Speaker/Source-Disjoint Splitting | ✅ Done | 80/10/10 partitioning; all manipulated derivatives grouped with source; zero identity leakage |
+| Incremental Caching & Manifests | ✅ Done | Supports `meta_data.csv` and directory discovery; skips already cached valid clips |
+| Synthetic Fixtures Generator | ✅ Done | Clearly marked `is_synthetic: True` with `synthetic_` prefix; covers all 4 categories |
+| Dataset test suite `tests/test_dataset.py` | ✅ Done | 17 tests verifying label mapping, corruption handling, leakage prevention, and DataLoader |
 
 ---
 
@@ -57,22 +68,22 @@ FullAVModel (Combined)    1,311,299                 4,000,000        32.8%
 
 ---
 
-## Test Results Ledger
+## Complete Test Results Ledger
 
 | Test Suite | Total Tests | Passed | Failed | Date |
 |------------|-------------|--------|--------|------|
-| `tests/test_extractors.py` (Extractors) | 16 | 16 | 0 | 2026-11-29 |
+| `tests/test_extractors.py` (Visual & Audio Extractors) | 16 | 16 | 0 | 2026-11-29 |
 | `tests/test_models.py` (Architectures & Losses) | 23 | 23 | 0 | 2026-11-29 |
-| **Combined Total** | **39** | **39** | **0** | **2026-11-29** |
+| `tests/test_dataset.py` (Dataset Pipeline & Splitting) | 17 | 17 | 0 | 2026-11-29 |
+| **Combined Full Suite** | **56** | **56** | **0** | **2026-11-29** |
 
 ---
 
-## Phases 3–8 Roadmap
+## Phases 4–8 Roadmap
 
 | Phase | Status | Target |
 |-------|--------|--------|
-| Phase 3 — Dataset Pipeline | 🔄 Next | FakeAVCeleb structure & splits.json, PyTorch Dataset & DataLoader |
-| Phase 4 — Colab Training | ⬜ Pending | GPU training via Colab extension, AdamW/Cosine, metric evaluations |
+| Phase 4 — Colab Training | 🔄 Next | GPU training via Colab extension, AdamW/Cosine, metric evaluations |
 | Phase 5 — Local Inference | ⬜ Pending | 10–20s sliding window inference, segment aggregation, modality diagnosis |
 | Phase 6 — Flask Backend | ⬜ Pending | REST API endpoints (/predict, /samples, /predict_sample/<id>) |
 | Phase 7 — Demo UI | ⬜ Pending | Minimal upload interface with preview, scores, and segment breakdown |
