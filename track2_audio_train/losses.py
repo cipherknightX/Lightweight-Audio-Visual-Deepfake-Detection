@@ -130,24 +130,24 @@ class CompositeAVLoss(nn.Module):
         # ------------------------------------------------------------------
         # 2. L_LCMR: Cross-Modality Contrastive Regularization
         # ------------------------------------------------------------------
-        # Euclidean distance D between L2-normalized embeddings: D in [0, 2]
-        diff = f_v - f_a
-        # Add eps inside sqrt for numerical stability to prevent NaN gradient at D=0
-        dist = torch.sqrt(torch.sum(diff * diff, dim=-1) + self.eps)
+        if self.weight_lcmr > 0.0 and valid_m.any():
+            # Euclidean distance D between L2-normalized embeddings: D in [0, 2]
+            diff = f_v - f_a
+            # Add eps inside sqrt for numerical stability to prevent NaN gradient at D=0
+            dist = torch.sqrt(torch.sum(diff * diff, dim=-1) + self.eps)
 
-        # y_pair: 0 for authentic pair (RARV), 1 for manipulated pair (RAFV/FARV/FAFV)
-        # Using y_m as pair indicator (y_m=0 -> RARV, y_m=1 -> manipulated)
-        y_pair = y_m_flat
+            # y_pair: 0 for authentic pair (RARV), 1 for manipulated pair (RAFV/FARV/FAFV)
+            y_pair = y_m_flat
 
-        pos_loss = dist * dist  # Pull authentic pairs together
-        neg_loss = F.relu(self.margin - dist) ** 2  # Push manipulated pairs apart
+            pos_loss = dist * dist  # Pull authentic pairs together
+            neg_loss = F.relu(self.margin - dist) ** 2  # Push manipulated pairs apart
 
-        lcmr_per_sample = (1.0 - y_pair) * pos_loss + y_pair * neg_loss
-
-        if valid_m.any():
+            lcmr_per_sample = (1.0 - y_pair) * pos_loss + y_pair * neg_loss
             l_lcmr = lcmr_per_sample[valid_m].mean()
+            mean_dist = dist.mean().item()
         else:
-            l_lcmr = torch.tensor(0.0, device=device, requires_grad=True)
+            l_lcmr = torch.tensor(0.0, device=device)
+            mean_dist = 0.0
 
         # ------------------------------------------------------------------
         # 3. L_LWMR: Within-Modality Supervision Loss
@@ -156,24 +156,27 @@ class CompositeAVLoss(nn.Module):
         l_a = torch.tensor(0.0, device=device)
         n_lwmr_terms = 0
 
-        if y_v is not None:
-            y_v_flat = y_v.view(-1).float()
-            valid_v = y_v_flat >= 0
-            if valid_v.any():
-                l_v = F.binary_cross_entropy_with_logits(logit_v[valid_v], y_v_flat[valid_v])
-                n_lwmr_terms += 1
+        if self.weight_lwmr > 0.0:
+            if y_v is not None:
+                y_v_flat = y_v.view(-1).float()
+                valid_v = y_v_flat >= 0
+                if valid_v.any():
+                    l_v = F.binary_cross_entropy_with_logits(logit_v[valid_v], y_v_flat[valid_v])
+                    n_lwmr_terms += 1
 
-        if y_a is not None:
-            y_a_flat = y_a.view(-1).float()
-            valid_a = y_a_flat >= 0
-            if valid_a.any():
-                l_a = F.binary_cross_entropy_with_logits(logit_a[valid_a], y_a_flat[valid_a])
-                n_lwmr_terms += 1
+            if y_a is not None:
+                y_a_flat = y_a.view(-1).float()
+                valid_a = y_a_flat >= 0
+                if valid_a.any():
+                    l_a = F.binary_cross_entropy_with_logits(logit_a[valid_a], y_a_flat[valid_a])
+                    n_lwmr_terms += 1
 
-        if n_lwmr_terms > 0:
-            l_lwmr = l_v + l_a
+            if n_lwmr_terms > 0:
+                l_lwmr = l_v + l_a
+            else:
+                l_lwmr = torch.tensor(0.0, device=device)
         else:
-            l_lwmr = torch.tensor(0.0, device=device, requires_grad=True)
+            l_lwmr = torch.tensor(0.0, device=device)
 
         # ------------------------------------------------------------------
         # Total Weighted Loss
@@ -191,7 +194,7 @@ class CompositeAVLoss(nn.Module):
             "loss_lwmr": l_lwmr.item(),
             "loss_v": l_v.item() if isinstance(l_v, torch.Tensor) else l_v,
             "loss_a": l_a.item() if isinstance(l_a, torch.Tensor) else l_a,
-            "mean_dist": dist.mean().item(),
+            "mean_dist": mean_dist,
         }
 
         return total_loss, loss_dict

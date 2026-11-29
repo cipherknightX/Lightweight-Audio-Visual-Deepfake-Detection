@@ -79,12 +79,42 @@ FullAVModel (Combined)    1,311,299                 4,000,000        32.8%
 
 ---
 
-## Phases 4–8 Roadmap
+## Phase 4 — Training Engine and Colab GPU Workflow (COMPLETED)
+
+- **Training Script (`track2_audio_train/train.py`):**
+  - Optimizer: AdamW (`lr=1e-3`, `weight_decay=1e-4`).
+  - Scheduler: `CosineAnnealingLR` (T_max=epochs, eta_min=1e-6).
+  - Reproducibility: `set_seed(42)` sets seeds across Python, NumPy, and PyTorch (CPU and CUDA deterministic algorithms).
+  - Checkpoint schema: Exact schema saved to `checkpoints/best_model.pth`:
+    - `model_state_dict`: Full model weights.
+    - `embed_dim`: `128`.
+    - `threshold`: `0.5`.
+    - `val_auc`: Best validation ROC-AUC.
+    - `total_params`: `1,311,299`.
+    - `optimizer_state_dict`, `epoch`, `metrics`, `val_eer`.
+- **Metrics Computation:**
+  - Accuracy, Precision, Recall, F1, ROC-AUC (via `sklearn.metrics`).
+  - Equal Error Rate (EER) computed via ROC curve interpolation where FAR == FRR.
+  - Robust handling for single-class validation edge cases.
+- **Ablation Studies:**
+  - `--no-reg`: Disables cross-modality regularizer ($\mathcal{L}_{\text{LCMR}} = 0$, $\mathcal{L}_{\text{LWMR}} = 0$). Verified via unit tests.
+  - `--audio-only`: Uses only audio branch for multimodal decision (`logit_m = logit_a`). Verified via unit tests.
+- **Colab GPU Integration:**
+  - `colab_run.ipynb` & `notebooks/train_colab.ipynb`: Verified GPU check cell (`!nvidia-smi`), Google Drive mount, GitHub sync, smoke test, full training, and checkpoint export.
+- **Unit & Integration Tests (`tests/test_training.py`):**
+  - `TestMetricsAndEER`: Perfect separation (EER=0.0), random scores, key/range verification, single-class edge case.
+  - `TestTrainingEngine`: 2-epoch smoke test training loop, checkpoint saving and reloading.
+  - `TestAblations`: `--no-reg` zero regularization loss verification, `--audio-only` decision verification.
+  - `TestReproducibility`: Deterministic seed loss match verification.
+
+---
+
+## Phases 5–8 Roadmap
 
 | Phase | Status | Target |
 |-------|--------|--------|
-| Phase 4 — Colab Training | 🔄 Next | GPU training via Colab extension, AdamW/Cosine, metric evaluations |
-| Phase 5 — Local Inference | ⬜ Pending | 10–20s sliding window inference, segment aggregation, modality diagnosis |
+| Phase 4 — Colab Training | ✅ Completed | GPU training via Colab extension, AdamW/Cosine, metric evaluations, ablations |
+| Phase 5 — Local Inference | 🔄 Next | 10–20s sliding window inference, segment aggregation, modality diagnosis |
 | Phase 6 — Flask Backend | ⬜ Pending | REST API endpoints (/predict, /samples, /predict_sample/<id>) |
 | Phase 7 — Demo UI | ⬜ Pending | Minimal upload interface with preview, scores, and segment breakdown |
 | Phase 8 — Final Verification | ⬜ Pending | End-to-end testing with pre-verified demo clips |
