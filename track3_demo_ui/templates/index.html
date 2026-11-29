@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Lightweight Audio-Visual Deepfake Detector</title>
+    <link rel="stylesheet" href="/static/style.css">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+</head>
+<body>
+    <div class="app-container">
+        <!-- Header -->
+        <header class="app-header">
+            <div class="header-content">
+                <div class="header-title-group">
+                    <span class="header-badge">College Project Demonstration</span>
+                    <h1>Lightweight Audio-Visual Deepfake Detection</h1>
+                    <p class="subtitle">Cross-Modality Regularization (LCMR + LWMR) &amp; Geometric Synchronization</p>
+                </div>
+                <div class="header-meta">
+                    <div class="meta-tag">
+                        <span class="meta-label">Model Status:</span>
+                        <span class="meta-value {{ 'mock' if is_mock else 'live' }}">{{ 'MOCK / DEMO' if is_mock else 'CHECKPOINT' }}</span>
+                    </div>
+                    <div class="meta-tag">
+                        <span class="meta-label">Device:</span>
+                        <span class="meta-value">{{ device }}</span>
+                    </div>
+                    <div class="meta-tag">
+                        <span class="meta-label">Parameters:</span>
+                        <span class="meta-value accent">1.31M / 4.0M limit</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Architecture Summary Bar -->
+            <div class="specs-bar">
+                <div class="spec-item">
+                    <span class="spec-name">Visual Stream</span>
+                    <span class="spec-val">MobileNetV3 + SRM (3ch) + Lip Mesh</span>
+                </div>
+                <div class="spec-divider"></div>
+                <div class="spec-item">
+                    <span class="spec-name">Audio Stream</span>
+                    <span class="spec-val">Compact 1D-CNN + 13x50 MFCCs</span>
+                </div>
+                <div class="spec-divider"></div>
+                <div class="spec-item">
+                    <span class="spec-name">Window Size</span>
+                    <span class="spec-val">1.0s (25 fps / 16 kHz)</span>
+                </div>
+                <div class="spec-divider"></div>
+                <div class="spec-item">
+                    <span class="spec-name">Regularization</span>
+                    <span class="spec-val">LCMR Margin 0.2 + Auxiliary Heads</span>
+                </div>
+            </div>
+        </header>
+
+        <!-- Main Content Grid -->
+        <main class="main-grid">
+            <!-- Left Column: Input and Video Preview -->
+            <section class="card input-section">
+                <h2>1. Media Input</h2>
+
+                <!-- Pre-loaded Samples -->
+                <div class="samples-container">
+                    <div class="section-label">Quick Test Scenarios (10s Pre-loaded Clips):</div>
+                    <div class="samples-grid">
+                        {% for s in samples %}
+                        <div class="sample-card" data-sample-id="{{ s.id }}">
+                            <div class="sample-card-header">
+                                <span class="badge {{ s.badge_class }}">{{ s.category }}</span>
+                                <span class="sample-name">{{ s.name }}</span>
+                            </div>
+                            <p class="sample-desc">{{ s.description }}</p>
+                            <div class="sample-card-actions">
+                                <button class="btn btn-secondary btn-sm preview-btn" data-sample-id="{{ s.id }}">Preview</button>
+                                <button class="btn btn-primary btn-sm test-sample-btn" data-sample-id="{{ s.id }}">Analyze Sample</button>
+                            </div>
+                        </div>
+                        {% endfor %}
+                    </div>
+                </div>
+
+                <div class="or-divider"><span>OR UPLOAD CUSTOM VIDEO</span></div>
+
+                <!-- Drag and Drop Upload -->
+                <div class="drop-zone" id="dropZone">
+                    <input type="file" id="fileInput" accept="video/mp4,video/avi,video/quicktime,video/webm" hidden>
+                    <div class="drop-zone-content">
+                        <div class="upload-icon">📹</div>
+                        <p class="upload-prompt"><strong>Drag &amp; drop a 10–20s MP4 video</strong> or <span class="browse-link">browse</span></p>
+                        <span class="upload-sub">Supports MP4, AVI, MOV up to 50 MB (25 FPS recommended)</span>
+                    </div>
+                </div>
+
+                <!-- Video Preview Player -->
+                <div class="video-preview-wrapper" id="videoPreviewWrapper" style="display: none;">
+                    <div class="section-label" id="previewLabel">Video Preview:</div>
+                    <div class="video-container">
+                        <video id="videoPlayer" controls playsinline></video>
+                    </div>
+                    <div class="video-details" id="videoDetails"></div>
+                    <button class="btn btn-primary btn-block" id="analyzeBtn">Run Deepfake Detection</button>
+                </div>
+
+                <!-- Loading State -->
+                <div class="loading-state" id="loadingState" style="display: none;">
+                    <div class="spinner"></div>
+                    <p class="loading-title">Analyzing Audio-Visual Streams...</p>
+                    <p class="loading-detail" id="loadingDetail">Extracting 1.0s sliding windows, SRM noise residuals, lip geometry, and MFCCs...</p>
+                    <div class="progress-bar-container">
+                        <div class="progress-bar-indeterminate"></div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Right Column: Results & Timeline -->
+            <section class="card results-section" id="resultsSection">
+                <h2>2. Forensic Analysis &amp; Verdict</h2>
+
+                <div class="empty-state" id="emptyState">
+                    <div class="empty-icon">🛡️</div>
+                    <h3>No Video Analyzed Yet</h3>
+                    <p>Select a quick-test scenario on the left or upload a 10–20 second MP4 video to run multimodal deepfake detection.</p>
+                </div>
+
+                <div class="results-content" id="resultsContent" style="display: none;">
+                    <!-- Verdict Banner -->
+                    <div class="verdict-banner" id="verdictBanner">
+                        <div class="verdict-primary">
+                            <span class="verdict-badge" id="verdictBadge">REAL</span>
+                            <div class="verdict-text-group">
+                                <span class="verdict-title" id="verdictTitle">Authentic Media Verified</span>
+                                <span class="verdict-conf" id="verdictConfidence">Confidence: 94.2%</span>
+                            </div>
+                        </div>
+                        <div class="verdict-tag" id="verdictRisk">LOW RISK</div>
+                    </div>
+
+                    <!-- Modality Diagnosis Card -->
+                    <div class="diagnosis-card" id="diagnosisCard">
+                        <div class="diagnosis-header">
+                            <span class="diagnosis-pill" id="diagnosisPill">RARV</span>
+                            <span class="diagnosis-title" id="diagnosisTitle">Real Audio, Real Visual</span>
+                        </div>
+                        <p class="diagnosis-desc" id="diagnosisDesc">
+                            Authentic media. Both visual facial dynamics and speech audio characteristics conform to genuine recordings.
+                        </p>
+                    </div>
+
+                    <!-- Scores Grid -->
+                    <div class="scores-grid">
+                        <div class="score-card">
+                            <div class="score-card-header">
+                                <span class="score-label">Multimodal Score (p_m)</span>
+                                <span class="score-val" id="scoreM">0.08</span>
+                            </div>
+                            <div class="score-bar-bg">
+                                <div class="score-bar-fill" id="barM" style="width: 8%;"></div>
+                            </div>
+                            <span class="score-hint">Decision Threshold: 0.50</span>
+                        </div>
+
+                        <div class="score-card">
+                            <div class="score-card-header">
+                                <span class="score-label">Visual Score (p_v)</span>
+                                <span class="score-val" id="scoreV">0.06</span>
+                            </div>
+                            <div class="score-bar-bg">
+                                <div class="score-bar-fill" id="barV" style="width: 6%;"></div>
+                            </div>
+                            <span class="score-hint">Face SRM + Lip Geometry</span>
+                        </div>
+
+                        <div class="score-card">
+                            <div class="score-card-header">
+                                <span class="score-label">Audio Score (p_a)</span>
+                                <span class="score-val" id="scoreA">0.07</span>
+                            </div>
+                            <div class="score-bar-bg">
+                                <div class="score-bar-fill" id="barA" style="width: 7%;"></div>
+                            </div>
+                            <span class="score-hint">16 kHz 13x50 MFCCs</span>
+                        </div>
+                    </div>
+
+                    <!-- Segment-Level Timeline Analysis -->
+                    <div class="timeline-container">
+                        <div class="timeline-header">
+                            <h3>Temporal Segment Analysis (1-Second Windows)</h3>
+                            <div class="timeline-legend">
+                                <span class="legend-item"><span class="legend-dot real"></span> Real (&lt;0.5)</span>
+                                <span class="legend-item"><span class="legend-dot fake"></span> Fake (&ge;0.5)</span>
+                            </div>
+                        </div>
+                        <p class="timeline-subtitle">Visual and audio manipulation trajectory across the video duration:</p>
+                        
+                        <div class="timeline-chart" id="timelineChart">
+                            <!-- Populated dynamically by app.js -->
+                        </div>
+
+                        <!-- Segment Detail Inspector -->
+                        <div class="segment-inspector" id="segmentInspector">
+                            <span class="inspector-hint">Hover or click a segment above to inspect detailed second-by-second scores.</span>
+                        </div>
+                    </div>
+
+                    <!-- Diagnostics & Performance Info -->
+                    <div class="diagnostics-panel">
+                        <h3>Inference Diagnostics</h3>
+                        <div class="diag-grid">
+                            <div class="diag-item">
+                                <span class="diag-label">Inference Latency:</span>
+                                <span class="diag-val" id="diagLatency">184 ms</span>
+                            </div>
+                            <div class="diag-item">
+                                <span class="diag-label">Throughput:</span>
+                                <span class="diag-val" id="diagFPS">135.8 FPS</span>
+                            </div>
+                            <div class="diag-item">
+                                <span class="diag-label">Segments Analyzed:</span>
+                                <span class="diag-val" id="diagSegments">10 windows</span>
+                            </div>
+                            <div class="diag-item">
+                                <span class="diag-label">Execution Mode:</span>
+                                <span class="diag-val" id="diagMode">CPU Inference</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+        </main>
+
+        <!-- Footer -->
+        <footer class="app-footer">
+            <p>Antigravity AI Audio-Visual Deepfake Detection System &bull; Lightweight Neural Architecture &bull; Parameter Budget: &lt;4.0M Trainable Parameters</p>
+        </footer>
+    </div>
+
+    <script src="/static/app.js"></script>
+</body>
+</html>

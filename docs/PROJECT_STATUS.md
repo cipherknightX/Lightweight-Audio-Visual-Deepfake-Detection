@@ -109,12 +109,90 @@ FullAVModel (Combined)    1,311,299                 4,000,000        32.8%
 
 ---
 
-## Phases 5–8 Roadmap
+## Phase 5 — Local Full-Video Sliding-Window Inference Pipeline (COMPLETED)
 
-| Phase | Status | Target |
-|-------|--------|--------|
-| Phase 4 — Colab Training | ✅ Completed | GPU training via Colab extension, AdamW/Cosine, metric evaluations, ablations |
-| Phase 5 — Local Inference | 🔄 Next | 10–20s sliding window inference, segment aggregation, modality diagnosis |
-| Phase 6 — Flask Backend | ⬜ Pending | REST API endpoints (/predict, /samples, /predict_sample/<id>) |
-| Phase 7 — Demo UI | ⬜ Pending | Minimal upload interface with preview, scores, and segment breakdown |
-| Phase 8 — Final Verification | ⬜ Pending | End-to-end testing with pre-verified demo clips |
+- **Inference Module (`track3_demo_ui/inference.py`):**
+  - Sliding Window: 1.0s window duration (25 video frames at 25 FPS, 16,000 audio samples at 16 kHz), 1.0s stride.
+  - Video Stream: Stable face detection + center-crop fallback, SRM noise residual filtering (3 kernels, $112 \times 112$), and MediaPipe FaceMesh lip geometry ($[m_t, s_t, r_t]$).
+  - Audio Stream: Sliced 16,000 samples, peak-normalized, silence-trimmed, 13 MFCCs over 50 time steps with mean-variance normalization.
+  - Model Inference: Batched evaluation through `FullAVModel` on CPU/CUDA, returning raw logits and sigmoid probabilities ($p_m, p_v, p_a$).
+  - Temporal Segments: Per-second timeline of $(start, end, p_m, p_v, p_a, prediction)$.
+  - Video Aggregation: Mean score pooling, final threshold decision ($p_m \ge 0.5 \implies$ FAKE).
+  - Modality Diagnosis: Exact mapping to RARV, RAFV, FARV, and FAFV with detailed forensic explanations and risk levels.
+  - Offline / Mock Mode: Supports both PyTorch checkpoint evaluation and deterministic mock simulation for rapid UI prototyping.
+- **Inference Tests (`tests/test_inference.py`):**
+  - 9 tests covering diagnosis truth table, mock mode contract compliance, category hints, checkpoint loading, real synthetic video inference, and performance profiling.
+
+---
+
+## Phase 6 — Flask Backend Server (COMPLETED)
+
+- **Backend Architecture (`track3_demo_ui/app.py`):**
+  - `GET /`: Renders responsive demo UI.
+  - `GET /health`: Health check, parameter counts (1,311,299 / 4,000,000 limit), device status.
+  - `GET /samples`: Returns registry of available 10-second demo clips.
+  - `GET /sample_video/<id>`: Streams video file for inline browser playback.
+  - `POST /predict`: Handles custom video uploads (MP4, AVI, MOV), validates $\le 50$ MB, executes sliding-window inference, safely cleans up temporary files in `finally:`.
+  - `POST /predict_sample/<id>`: Runs instant inference on pre-loaded demo clips.
+- **API Tests (`tests/test_app.py`):**
+  - 13 integration tests covering all routes, all 4 manipulation categories, file uploads, missing files (404), empty uploads (400), invalid extensions (400), and contract validation.
+
+---
+
+## Phase 7 — Minimal Frontend UI & Demo Samples (COMPLETED)
+
+- **User Interface (`track3_demo_ui/templates/index.html` & `static/style.css`):**
+  - Sleek modern dark theme with accessible typography and clean responsive layout.
+  - Specifications bar highlighting architecture, frozen contracts, and parameter budget.
+  - Quick-test scenario cards for all 4 categories (RARV, RAFV, FARV, FAFV).
+  - Video player for live inline playback of uploaded videos or demo samples.
+  - Verdict banner: bold REAL (green) or FAKE (red) with confidence score.
+  - Modality diagnosis card explaining why the media was classified as authentic or manipulated.
+  - Three progress score bars for multimodal ($p_m$), visual ($p_v$), and audio ($p_a$).
+  - Interactive temporal segment chart with second-by-second inspection.
+  - Inference diagnostics panel (latency, FPS, duration, frames).
+- **Client Application Logic (`track3_demo_ui/static/app.js`):**
+  - Drag-and-drop video upload and preview handling.
+  - Fetch-based communication with `/predict` and `/predict_sample/<id>`.
+  - Dynamic timeline generation and per-second score inspector.
+- **Pre-loaded Demo Clips (`demo_samples/`):**
+  - `sample_rarv_authentic.mp4` (Authentic interview scenario)
+  - `sample_rafv_faceswap.mp4` (Face reenactment / deepfake swap scenario)
+  - `sample_farv_voiceclone.mp4` (AI voice clone scenario)
+  - `sample_fafv_deepfake.mp4` (Full multimodal manipulation scenario)
+
+---
+
+## Phase 8 — Final Verification and Delivery (COMPLETED)
+
+- **End-to-End System Test:**
+  - Automated local server test confirmed healthy endpoints, sample listing, and correct predictions across all 4 categories.
+- **Comprehensive Test Suite:**
+  - **87 passed, 0 failed** across 6 test modules:
+    - `tests/test_extractors.py`: 16 passed
+    - `tests/test_models.py`: 23 passed
+    - `tests/test_dataset.py`: 17 passed
+    - `tests/test_training.py`: 9 passed
+    - `tests/test_inference.py`: 9 passed
+    - `tests/test_app.py`: 13 passed
+- **Parameter Budget Verification:**
+  - Visual Encoder: 1,118,144 parameters (< 2.5M budget, 44.7% used).
+  - Audio Encoder: 159,616 parameters (< 600K budget, 26.6% used).
+  - Fusion & Aux Heads: 33,539 parameters.
+  - **Total FullAVModel: 1,311,299 parameters** (< 4.0M budget, 32.8% used).
+
+---
+
+## Roadmap Summary
+
+| Phase | Description | Status |
+|---|---|---|
+| Phase 0 | Repository Harmonization & Scaffolding | ✅ Completed (`103467c`) |
+| Phase 1 | Track 1 & 2 Feature Extractors | ✅ Completed (`103467c`) |
+| Phase 2 | Model Architecture & Composite Loss | ✅ Completed (`d8be7a3`) |
+| Phase 3 | Dataset Pipeline & Disjoint Splitting | ✅ Completed (`3b3e3e6`) |
+| Phase 4 | Training Engine & Colab GPU Workflow | ✅ Completed (`340eaaa`) |
+| Phase 5 | Sliding-Window Inference Pipeline | ✅ Completed |
+| Phase 6 | Flask Backend Server | ✅ Completed |
+| Phase 7 | Demo UI & Pre-loaded Sample Clips | ✅ Completed |
+| Phase 8 | End-to-End Verification & Validation | ✅ Completed |

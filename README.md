@@ -12,78 +12,76 @@ This system processes 10–20 second MP4 videos using a sliding-window approach 
 
 ## Architecture
 
-| Component | Description | Parameter Budget |
-|-----------|-------------|-----------------|
-| Visual Encoder | MobileNetV3-Small + SRM + Lip Geometry | < 2,500,000 |
-| Audio Encoder | 3-layer 1D CNN + Global Avg Pool | < 600,000 |
-| Fusion Head | Linear(256,128) → BN → ReLU → Dropout → Linear(128,1) | ~35,000 |
-| **Total** | **Full AV Model** | **< 4,000,000** |
+| Component | Description | Parameter Budget | Actual Parameters |
+|-----------|-------------|-----------------|-------------------|
+| Visual Encoder | MobileNetV3-Small features + SRM (3ch) + Lip Geometry | < 2,500,000 | **1,118,144** (44.7%) |
+| Audio Encoder | Compact 3-layer 1D CNN + Global Avg Pool | < 600,000 | **159,616** (26.6%) |
+| Fusion & Aux Heads | Multimodal Head + Auxiliary Modality Heads | ~35,000 | **33,539** |
+| **Total FullAVModel** | **Complete Multimodal Architecture** | **< 4,000,000** | **1,311,299** (32.8%) |
 
 ## Repository Structure
 
 ```
 ├── contracts.py                 # Frozen constants & shape assertions
 ├── requirements.txt             # Dependencies
-├── colab_run.ipynb              # Colab GPU runner notebook
-├── track1_visual/               # Visual feature extraction & encoder
-├── track2_audio_train/          # Audio extraction, model, training
-├── track3_demo_ui/              # Flask backend & demo interface
-├── tests/                       # Pytest test suite
-├── checkpoints/                 # Trained model weights
-├── demo_samples/                # Pre-verified demo clips
-└── docs/                        # Project documentation
+├── colab_run.ipynb              # Colab GPU runner notebook (Drive sync, GPU check)
+├── notebooks/
+│   └── train_colab.ipynb        # Colab training notebook
+├── track1_visual/
+│   ├── video_extractor.py       # SRM filtering & lip geometry extraction
+│   ├── visual_encoder.py        # Lightweight visual backbone (1.118M params)
+│   └── build_visual_cache.py    # Disjoint dataset splitting & caching
+├── track2_audio_train/
+│   ├── audio_extractor.py       # 16kHz mono MFCC extraction (13x50)
+│   ├── audio_fusion.py          # Audio encoder (159K params) & FullAVModel
+│   ├── losses.py                # CompositeAVLoss (CE + LCMR + LWMR)
+│   ├── dataset.py               # AVDeepfakeDataset & speaker-disjoint loader
+│   └── train.py                 # AdamW / CosineAnnealing training engine
+├── track3_demo_ui/
+│   ├── app.py                   # Flask backend REST server
+│   ├── inference.py             # 10–20s sliding-window inference pipeline
+│   ├── templates/index.html     # Responsive demo web interface
+│   └── static/                  # CSS styling & JavaScript client logic
+├── demo_samples/                # Pre-loaded 10s demo video clips (RARV/RAFV/FARV/FAFV)
+├── tests/                       # 87 automated unit & integration tests
+├── checkpoints/                 # Model checkpoints (best_model.pth)
+└── docs/
+    └── PROJECT_STATUS.md        # Comprehensive project ledger
 ```
 
 ## Quick Start
 
-### 1. Local Setup (CPU Inference)
+### 1. Local Setup
 
 ```bash
 pip install -r requirements.txt
 ```
 
-### 2. Run Demo (Mock Mode — No Trained Weights Required)
+### 2. Launch Local Web Application
 
 ```bash
-cd track3_demo_ui
-python app.py --mock
+python track3_demo_ui/app.py
 ```
 
-Open `http://localhost:5000` and upload an MP4 video.
+Then open `http://127.0.0.1:5000` in your web browser. You can:
+1. Click **"Analyze Sample"** on any of the 4 pre-loaded scenarios (RARV, RAFV, FARV, FAFV).
+2. Or drag-and-drop any **10–20 second MP4 video** to receive:
+   - Primary **REAL** or **FAKE** verdict with confidence score.
+   - Separate **multimodal**, **visual**, and **audio** manipulation scores.
+   - **Modality Diagnosis** with risk level and forensic explanation.
+   - Interactive **second-by-second timeline** of manipulation scores.
+   - Technical **performance diagnostics** (FPS, latency in ms).
 
-### 3. Training (Requires GPU via Google Colab)
+### 3. Run Remote GPU Training (Google Colab)
 
-1. Open `colab_run.ipynb` in Antigravity IDE.
-2. Connect to a Colab GPU runtime.
-3. Follow the notebook cells sequentially.
+1. Open `colab_run.ipynb` or `notebooks/train_colab.ipynb` inside Antigravity IDE using the official Google Colab extension.
+2. Select a GPU runtime (e.g. NVIDIA T4).
+3. Follow the notebook cells sequentially to mount Drive, pull latest repository code, run a smoke test, and execute full training with AdamW and `CompositeAVLoss`.
+4. Export the resulting `checkpoints/best_model.pth` back to the repository.
 
-### 4. Run with Trained Weights
-
-```bash
-cd track3_demo_ui
-python app.py --checkpoint ../checkpoints/best_model.pth
-```
-
-## Frozen Contracts
-
-All tensor shapes and constants are defined in `contracts.py`:
-
-- SRM features: `(25, 3, 112, 112)` float32
-- Lip geometry: `(25, 3)` float32
-- MFCC features: `(13, 50)` float32
-- Embeddings: `(B, 128)` L2-normalized float32
-
-## Development
+### 4. Run Automated Test Suite
 
 ```bash
-# Run tests
 pytest tests/ -v
-
-# Run individual module self-tests
-python track1_visual/video_extractor.py
-python track2_audio_train/audio_extractor.py
 ```
-
-## Status
-
-See [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md) for current progress.
+Currently passes **87/87 tests (100%)** with zero errors.
