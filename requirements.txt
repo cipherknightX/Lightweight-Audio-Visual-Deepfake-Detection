@@ -1,0 +1,34 @@
+# ==============================================================================
+# Lightweight Audio-Visual Deepfake Detection - Shared Dependencies
+# Compatible with Python 3.10 / 3.11 / 3.12 (CUDA 12.1 or CPU fallback)
+# ==============================================================================
+
+# Deep Learning Core (Note: Install CUDA build first if using NVIDIA GPU:
+# pip install torch==2.5.1 torchvision==0.20.1 torchaudio==2.5.1 --index-url https://download.pytorch.org/whl/cu121)
+torch>=2.2.0,<2.6.0
+torchvision>=0.17.0,<0.21.0
+torchaudio>=2.2.0,<2.6.0
+
+# Scientific Computing & Evaluation Metrics
+numpy>=1.24.0,<2.0.0
+scipy>=1.11.0
+scikit-learn>=1.3.0
+pandas>=2.0.0
+tqdm>=4.66.0
+
+# Computer Vision & Facial Landmark Geometry (Track 1)
+opencv-python-headless>=4.8.0
+mediapipe>=0.10.9
+Pillow>=10.0.0
+
+# Audio Processing & MFCC Extraction (Track 2)
+librosa>=0.10.1
+soundfile>=0.12.1
+
+# Backend REST API & Demo Server (Track 3)
+Flask>=3.0.0
+flask-cors>=4.0.0
+Werkzeug>=3.0.0
+
+# Testing
+pytest>=8.0.0

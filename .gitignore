@@ -1,0 +1,32 @@
+# Python & Virtual Environments
+__pycache__/
+*.py[cod]
+venv/
+.venv/
+env/
+*.egg-info/
+.numba_cache/
+.pytest_cache/
+
+# Large Datasets, Cached Features & Model Weights
+cached_features/
+*.npy
+checkpoints/*.pth
+
+# Raw media (allow demo_samples/ explicitly)
+*.wav
+*.mp4
+!demo_samples/*.mp4
+
+# Jupyter Notebook Checkpoints
+.ipynb_checkpoints/
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Temporary upload files
+uploads/
+tmp/
