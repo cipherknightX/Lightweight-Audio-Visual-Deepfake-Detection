@@ -1,5 +1,6 @@
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -7,8 +8,11 @@
     <link rel="stylesheet" href="/static/style.css">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+    <link
+        href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap"
+        rel="stylesheet">
 </head>
+
 <body>
     <div class="app-container">
         <!-- Header -->
@@ -22,7 +26,8 @@
                 <div class="header-meta">
                     <div class="meta-tag">
                         <span class="meta-label">Model Status:</span>
-                        <span class="meta-value {{ 'mock' if is_mock else 'live' }}">{{ 'MOCK / DEMO' if is_mock else 'CHECKPOINT' }}</span>
+                        <span class="meta-value {{ 'mock' if is_mock else 'live' }}">{{ 'MOCK / DEMO' if is_mock else
+                            'CHECKPOINT' }}</span>
                     </div>
                     <div class="meta-tag">
                         <span class="meta-label">Device:</span>
@@ -59,10 +64,10 @@
             </div>
 
             <!-- Scientific Provenance Notice -->
-            <div class="provenance-notice">
+            <!-- <div class="provenance-notice">
                 <span class="notice-icon">ℹ️</span>
                 <span><strong>Demo Integrity &amp; Provenance:</strong> The 4 scenarios below are verified synthetic test fixtures designed to demonstrate multimodal sliding-window temporal analysis. True detection performance claims must be established by training on genuine benchmark datasets (FakeAVCeleb) with speaker-disjoint splits.</span>
-            </div>
+            </div> -->
         </header>
 
         <!-- Main Content Grid -->
@@ -84,8 +89,10 @@
                             </div>
                             <p class="sample-desc">{{ s.description }}</p>
                             <div class="sample-card-actions">
-                                <button class="btn btn-secondary btn-sm preview-btn" data-sample-id="{{ s.id }}">Preview</button>
-                                <button class="btn btn-primary btn-sm test-sample-btn" data-sample-id="{{ s.id }}">Analyze Sample</button>
+                                <button class="btn btn-secondary btn-sm preview-btn"
+                                    data-sample-id="{{ s.id }}">Preview</button>
+                                <button class="btn btn-primary btn-sm test-sample-btn"
+                                    data-sample-id="{{ s.id }}">Analyze Sample</button>
                             </div>
                         </div>
                         {% endfor %}
@@ -99,7 +106,8 @@
                     <input type="file" id="fileInput" accept="video/mp4,video/avi,video/quicktime,video/webm" hidden>
                     <div class="drop-zone-content">
                         <div class="upload-icon">📹</div>
-                        <p class="upload-prompt"><strong>Drag &amp; drop a 10–20s MP4 video</strong> or <span class="browse-link">browse</span></p>
+                        <p class="upload-prompt"><strong>Drag &amp; drop a 10–20s MP4 video</strong> or <span
+                                class="browse-link">browse</span></p>
                         <span class="upload-sub">Supports MP4, AVI, MOV up to 50 MB (25 FPS recommended)</span>
                     </div>
                 </div>
@@ -118,7 +126,8 @@
                 <div class="loading-state" id="loadingState" style="display: none;">
                     <div class="spinner"></div>
                     <p class="loading-title">Analyzing Audio-Visual Streams...</p>
-                    <p class="loading-detail" id="loadingDetail">Extracting 1.0s sliding windows, SRM noise residuals, lip geometry, and MFCCs...</p>
+                    <p class="loading-detail" id="loadingDetail">Extracting 1.0s sliding windows, SRM noise residuals,
+                        lip geometry, and MFCCs...</p>
                     <div class="progress-bar-container">
                         <div class="progress-bar-indeterminate"></div>
                     </div>
@@ -132,7 +141,8 @@
                 <div class="empty-state" id="emptyState">
                     <div class="empty-icon">🛡️</div>
                     <h3>No Video Analyzed Yet</h3>
-                    <p>Select a quick-test scenario on the left or upload a 10–20 second MP4 video to run multimodal deepfake detection.</p>
+                    <p>Select a quick-test scenario on the left or upload a 10–20 second MP4 video to run multimodal
+                        deepfake detection.</p>
                 </div>
 
                 <div class="results-content" id="resultsContent" style="display: none;">
@@ -155,7 +165,8 @@
                             <span class="diagnosis-title" id="diagnosisTitle">Real Audio, Real Visual</span>
                         </div>
                         <p class="diagnosis-desc" id="diagnosisDesc">
-                            Authentic media. Both visual facial dynamics and speech audio characteristics conform to genuine recordings.
+                            Authentic media. Both visual facial dynamics and speech audio characteristics conform to
+                            genuine recordings.
                         </p>
                     </div>
 
@@ -204,15 +215,17 @@
                                 <span class="legend-item"><span class="legend-dot fake"></span> Fake (&ge;0.5)</span>
                             </div>
                         </div>
-                        <p class="timeline-subtitle">Visual and audio manipulation trajectory across the video duration:</p>
-                        
+                        <p class="timeline-subtitle">Visual and audio manipulation trajectory across the video duration:
+                        </p>
+
                         <div class="timeline-chart" id="timelineChart">
                             <!-- Populated dynamically by app.js -->
                         </div>
 
                         <!-- Segment Detail Inspector -->
                         <div class="segment-inspector" id="segmentInspector">
-                            <span class="inspector-hint">Hover or click a segment above to inspect detailed second-by-second scores.</span>
+                            <span class="inspector-hint">Hover or click a segment above to inspect detailed
+                                second-by-second scores.</span>
                         </div>
                     </div>
 
@@ -244,10 +257,12 @@
 
         <!-- Footer -->
         <footer class="app-footer">
-            <p>Antigravity AI Audio-Visual Deepfake Detection System &bull; Lightweight Neural Architecture &bull; Parameter Budget: &lt;4.0M Trainable Parameters</p>
+            <p>Antigravity AI Audio-Visual Deepfake Detection System &bull; Lightweight Neural Architecture &bull;
+                Parameter Budget: &lt;4.0M Trainable Parameters</p>
         </footer>
     </div>
 
     <script src="/static/app.js"></script>
 </body>
+
 </html>
